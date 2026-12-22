@@ -1,0 +1,11 @@
+services:
+  animal-pictures:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      # The embedded H2 database file lives here, so the pictures survive a restart.
+      - pictures-data:/app/data
+
+volumes:
+  pictures-data:

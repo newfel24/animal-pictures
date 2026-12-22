@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Animal Pictures</title>
+    <style>
+        :root { --accent: #2563eb; --error: #b91c1c; --border: #d4d4d8; --muted: #52525b; --soft: #f4f4f5; }
+        body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #18181b; }
+        h1 { margin-bottom: 0.25rem; }
+        h2 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem; }
+        .intro { color: var(--muted); margin-top: 0; }
+        form { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end; padding: 1rem; border: 1px solid var(--border); border-radius: 8px; }
+        fieldset { border: none; padding: 0; margin: 0; }
+        legend, .field-label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.3rem; }
+        .chips { display: flex; gap: 0.4rem; }
+        .chip input { position: absolute; opacity: 0; }
+        .chip span { display: inline-block; padding: 0.45rem 0.9rem; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
+        .chip input:checked + span { background: var(--accent); border-color: var(--accent); color: white; }
+        .chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+        input[type="number"] { width: 4.5rem; padding: 0.4rem; font-size: 1rem; }
+        button { padding: 0.5rem 1rem; font-size: 1rem; border-radius: 6px; border: 1px solid var(--accent); cursor: pointer; }
+        button.primary { background: var(--accent); color: white; }
+        button.secondary { background: white; color: var(--accent); }
+        button:disabled { opacity: 0.5; cursor: wait; }
+        #status { margin: 1rem 0; min-height: 1.2em; }
+        #status.error { color: var(--error); }
+        table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+        th, td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--border); }
+        td a { word-break: break-all; }
+        figure { margin: 0; }
+        figure img { max-width: 100%; max-height: 320px; border: 1px solid var(--border); border-radius: 6px; }
+        figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 0.3rem; }
+        #calls { list-style: none; padding: 0; margin: 0; }
+        #calls li { background: var(--soft); border-radius: 6px; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; }
+        #calls .call-line { font-weight: 600; font-size: 0.9rem; }
+        #calls .curl { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.3rem; }
+        #calls code { flex: 1; font-size: 0.85rem; word-break: break-all; }
+        #calls button { font-size: 0.8rem; padding: 0.2rem 0.6rem; background: white; color: var(--accent); }
+    </style>
+</head>
+<body>
+<h1>Animal Pictures</h1>
+<p class="intro">Fetches random pictures from public APIs, saves them, and shows the last one saved.</p>
+
+<form id="fetch-form">
+    <fieldset>
+        <legend>Animal</legend>
+        <div class="chips">
+            <label class="chip"><input type="radio" name="animal" value="cat" checked><span>Cat</span></label>
+            <label class="chip"><input type="radio" name="animal" value="dog"><span>Dog</span></label>
+            <label class="chip"><input type="radio" name="animal" value="bear"><span>Bear</span></label>
+        </div>
+    </fieldset>
+    <label><span class="field-label">How many (1 to 10)</span>
+        <input name="count" type="number" min="1" max="10" value="1" required>
+    </label>
+    <button type="submit" class="primary">Fetch and save</button>
+    <button type="button" class="secondary" id="show-latest">Show last saved</button>
+</form>
+
+<p id="status" role="status"></p>
+
+<section id="saved" hidden>
+    <h2>Just saved</h2>
+    <table>
+        <thead><tr><th>Id</th><th>Size</th><th>Type</th><th>Source</th></tr></thead>
+        <tbody id="saved-rows"></tbody>
+    </table>
+</section>
+
+<section id="latest" hidden>
+    <h2>Last saved picture</h2>
+    <figure>
+        <img id="picture" alt="">
+        <figcaption id="caption"></figcaption>
+    </figure>
+</section>
+
+<section id="calls-section" hidden>
+    <h2>API calls made by this page</h2>
+    <ol id="calls"></ol>
+</section>
+
+<script>
+    const form = document.getElementById('fetch-form');
+    const formButtons = form.querySelectorAll('button');
+    const statusLine = document.getElementById('status');
+    const selectedAnimal = () => form.elements.animal.value;
+
+    function setStatus(text, isError = false) {
+        statusLine.textContent = text;
+        statusLine.classList.toggle('error', isError);
+    }
+
+    // Calls the API, logs the call with its curl equivalent, and returns the response.
+    async function callApi(method, path, curl) {
+        formButtons.forEach(button => button.disabled = true);
+        const start = performance.now();
+        try {
+            const response = await fetch(path, { method, cache: 'no-store' });
+            const ms = performance.now() - start;
+            const took = ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+            logCall(`${method} ${path} → ${response.status} in ${took}`, curl);
+            return response;
+        } finally {
+            formButtons.forEach(button => button.disabled = false);
+        }
+    }
+
+    // Errors come back as problem details JSON: show the status and the "detail" text.
+    async function showError(response) {
+        let text = `${response.status} ${response.statusText}`;
+        try {
+            text = `${response.status}: ${(await response.json()).detail}`;
+        } catch {
+            // not JSON: keep the status line
+        }
+        setStatus(text, true);
+    }
+
+    // POST: fetch and save pictures, then show the last one.
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const animal = selectedAnimal();
+        const count = form.elements.count.value;
+        const path = `/api/pictures/${animal}?count=${encodeURIComponent(count)}`;
+        setStatus(`Fetching ${count} ${animal} picture(s)...`);
+        try {
+            const response = await callApi('POST', path, `curl -X POST "${location.origin}${path}"`);
+            if (!response.ok) {
+                return showError(response);
+            }
+            const saved = await response.json();
+            showSaved(saved);
+            setStatus(`Saved ${saved.length} ${animal} picture(s).`);
+            await showLatest(animal);
+        } catch {
+            setStatus('Cannot reach the service. Is it running?', true);
+        }
+    });
+
+    document.getElementById('show-latest').addEventListener('click', async () => {
+        setStatus('');
+        try {
+            await showLatest(selectedAnimal());
+        } catch {
+            setStatus('Cannot reach the service. Is it running?', true);
+        }
+    });
+
+    // GET: the last saved picture of this animal, as an image.
+    async function showLatest(animal) {
+        const path = `/api/pictures/${animal}/latest`;
+        const response = await callApi('GET', path, `curl -o ${animal}.jpg ${location.origin}${path}`);
+        const latest = document.getElementById('latest');
+        if (!response.ok) {
+            latest.hidden = true;
+            return showError(response);
+        }
+        const picture = document.getElementById('picture');
+        if (picture.src) {
+            URL.revokeObjectURL(picture.src);
+        }
+        picture.src = URL.createObjectURL(await response.blob());
+        picture.alt = `Last saved ${animal} picture`;
+        document.getElementById('caption').textContent =
+            `${animal}, picture #${response.headers.get('X-Picture-Id')}, ${response.headers.get('Content-Type')}`;
+        latest.hidden = false;
+    }
+
+    // The table of what POST saved. textContent everywhere: data from the API is never read as HTML.
+    function showSaved(saved) {
+        const rows = saved.map(picture => {
+            const link = document.createElement('a');
+            link.textContent = picture.sourceUrl;
+            if (/^https?:\/\//.test(picture.sourceUrl)) {
+                link.href = picture.sourceUrl;
+                link.target = '_blank';
+                link.rel = 'noopener';
+            }
+            const row = document.createElement('tr');
+            row.append(cell(picture.id), cell(`${Math.round(picture.sizeBytes / 1024)} KB`),
+                cell(picture.contentType), cell(link));
+            return row;
+        });
+        document.getElementById('saved-rows').replaceChildren(...rows);
+        document.getElementById('saved').hidden = false;
+    }
+
+    function cell(content) {
+        const td = document.createElement('td');
+        td.append(content instanceof Node ? content : String(content));
+        return td;
+    }
+
+    // Newest call first, 6 at most, each with a button to copy its curl command.
+    function logCall(text, curl) {
+        const line = document.createElement('div');
+        line.className = 'call-line';
+        line.textContent = text;
+        const code = document.createElement('code');
+        code.textContent = curl;
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.textContent = 'Copy';
+        copy.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(curl);
+                copy.textContent = 'Copied';
+            } catch {
+                copy.textContent = 'Select and copy';
+            }
+        });
+        const curlLine = document.createElement('div');
+        curlLine.className = 'curl';
+        curlLine.append(code, copy);
+        const item = document.createElement('li');
+        item.append(line, curlLine);
+        const calls = document.getElementById('calls');
+        calls.prepend(item);
+        while (calls.children.length > 6) {
+            calls.lastElementChild.remove();
+        }
+        document.getElementById('calls-section').hidden = false;
+    }
+</script>
+</body>
+</html>
